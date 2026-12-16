@@ -6,7 +6,12 @@ Checks:
   2. Workbook XML contains no `_xlfn` prefixes, no post-2007 function names
      that commonly produce #NAME? when written programmatically, and no
      literal #REF! / #NAME? errors.
-  3. Chart XML (if any): text categories use <strRef>, not <numRef>.
+  3. Chart XML (if any): text categories use <strRef>, not <numRef>, and
+     column/bar charts are mirrored for Arabic readers — a column chart's
+     value axis sits on the right (axPos="r") with categories reversed
+     (orientation="maxMin", first category at the right); a bar chart's
+     category axis sits on the right with the value axis running
+     right-to-left (orientation="maxMin", 0 at the right).
 
 Usage:  python3 audit_arabic_xlsx.py file.xlsx [more.xlsx ...]
 Exit code 0 = clean, 1 = problems found, 2 = could not read a file.
@@ -16,6 +21,9 @@ This script only reads; it never modifies the workbook.
 import re
 import sys
 import zipfile
+import xml.etree.ElementTree as ET
+
+CHART_NS = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
 
 MODERN_FUNCTIONS = [
     "XLOOKUP", "FILTER", "TEXTJOIN", "ENCODEURL", "IFS", "MAXIFS",
@@ -23,6 +31,55 @@ MODERN_FUNCTIONS = [
     "LET", "LAMBDA", "TEXTSPLIT", "TEXTBEFORE", "TEXTAFTER",
 ]
 ERROR_LITERALS = ["#REF!", "#NAME?", "#VALUE!", "#DIV/0!"]
+
+
+def _axis_value(axis, tag):
+    el = axis.find(f"c:{tag}", CHART_NS)
+    return el.get("val") if el is not None else None
+
+
+def _axis_orientation(axis):
+    el = axis.find("c:scaling/c:orientation", CHART_NS)
+    return el.get("val") if el is not None else None
+
+
+def audit_chart_axes(name, xml):
+    """Flag column/bar charts that still use LTR axis placement."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return [f"{name}: chart XML does not parse"]
+    problems = []
+    for chart in root.iter(f"{{{CHART_NS['c']}}}barChart"):
+        direction = chart.find("c:barDir", CHART_NS)
+        direction = direction.get("val") if direction is not None else "col"
+        cat = root.find(".//c:catAx", CHART_NS)
+        val = root.find(".//c:valAx", CHART_NS)
+        if cat is None or val is None:
+            continue
+        if direction == "col":
+            if _axis_value(val, "axPos") != "r":
+                problems.append(
+                    f"{name}: column chart value axis is not on the right "
+                    f"(axPos={_axis_value(val, 'axPos')!r}); Arabic charts "
+                    "put the vertical axis on the right")
+            if _axis_orientation(cat) != "maxMin":
+                problems.append(
+                    f"{name}: column chart categories are not reversed "
+                    "(orientation is not maxMin); the first category "
+                    "belongs at the right")
+        else:  # horizontal bar chart
+            if _axis_value(cat, "axPos") != "r":
+                problems.append(
+                    f"{name}: bar chart category axis is not on the right "
+                    f"(axPos={_axis_value(cat, 'axPos')!r}); Arabic category "
+                    "labels belong on the right")
+            if _axis_orientation(val) != "maxMin":
+                problems.append(
+                    f"{name}: bar chart value axis does not run "
+                    "right-to-left (orientation is not maxMin); 0 belongs "
+                    "at the right and bars grow leftwards")
+    return problems
 
 
 def audit(path):
@@ -56,7 +113,8 @@ def audit(path):
         for match in sorted(set(pattern.findall(xml))):
             problems.append(f"{name}: found {match!r}")
 
-    # 3. Chart category references must be strRef for text categories.
+    # 3. Chart category references must be strRef for text categories, and
+    #    column/bar charts must be mirrored for Arabic readers.
     for name in names:
         if re.match(r"xl/charts/chart\d+\.xml$", name):
             xml = zf.read(name).decode("utf-8", "replace")
@@ -64,6 +122,7 @@ def audit(path):
                 problems.append(
                     f"{name}: categories stored as <numRef>; "
                     "text categories need <strRef> or Excel may repair")
+            problems.extend(audit_chart_axes(name, xml))
 
     if problems:
         print(f"{path}: {len(problems)} problem(s)")

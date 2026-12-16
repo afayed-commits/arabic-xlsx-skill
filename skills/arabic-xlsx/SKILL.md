@@ -106,12 +106,23 @@ usual culprit.
 
 - Charts have **no RTL mirror flag**. Category axis order, legend order and
   data labels follow the data as stored, even on an RTL sheet.
-- To make a column chart read right-to-left for Arabic categories, reverse
-  the category axis (`scaling.orientation = "maxMin"` in openpyxl terms, or
-  the equivalent "categories in reverse order" option), keep the category
-  axis at the bottom (`crosses="autoZero"` — `crosses="max"` hangs the bars
-  from the top), and put the value axis on the right (`axPos="r"`). Do not
-  reverse the sheet's data table itself to fix a chart.
+- **Column chart (mandatory for Arabic): the vertical (value) axis goes on
+  the RIGHT**, the way an Arabic reader expects — never leave it on the
+  left. Reverse the category axis (`scaling.orientation = "maxMin"` in
+  openpyxl terms, or the equivalent "categories in reverse order" option)
+  so the first category sits at the right, keep the category axis at the
+  bottom (`axPos="b"`, `crosses="autoZero"` — `crosses="max"` hangs the
+  bars from the top), and put the value axis on the right (`axPos="r"`).
+  Do not reverse the sheet's data table itself to fix a chart.
+- **Horizontal bar chart (mandatory for Arabic): mirror it the same way.**
+  Category labels belong on the right (`catAx axPos="r"`,
+  `scaling.orientation = "maxMin"` so the first category is on top), and
+  the value axis runs right-to-left (`valAx scaling.orientation =
+  "maxMin"`, so 0 sits at the right and bars grow leftwards).
+- Verify both in the chart XML before delivery — a chart built by a
+  template or an earlier edit often keeps the LTR defaults even when the
+  sheet itself is RTL. `scripts/audit_arabic_xlsx.py` flags column/bar
+  charts whose axes are not mirrored this way.
 - Excel is stricter than LibreOffice about chart XML: text categories must
   be stored as `<cat><strRef>`, not `<numRef>` over text cells, and both
   axes at `axPos="l"` can trigger the repair prompt. Inspect
@@ -122,6 +133,29 @@ usual culprit.
 - If a native chart keeps tripping the repair prompt on your users' Excel,
   ship in-cell data bars / conditional formatting or an embedded chart image
   instead, and say so.
+
+## Text fit: autofit every wrapped cell
+
+- Arabic labels are long, and a wrapped cell whose row keeps the default
+  height shows its second line half-clipped — the classic failure is a
+  summary table of skill/item names where every name wraps to two lines
+  but the rows stay one line tall.
+- Rule: **every cell with wrap-text on must fit its full text**. Excel's
+  AutoFit does not reliably run on open for formula results or merged
+  cells, so do not rely on it: estimate the wrapped line count from the
+  column width (sum the widths for a merged cell), the font size and the
+  actual text, then set an explicit row height (`ht` with
+  `customHeight="1"`, roughly 15pt per line at 11pt font) that holds all
+  lines. Only ever raise a row's height, never shrink a designed one.
+- Apply it to every sheet, not just the one in front of you: settings
+  labels, dashboard priority tables, analysis tables, follow-up lists of
+  weak skills (these can need 100pt+ rows — that is correct, the text
+  must show in full). Auxiliary message-text columns that exist only to
+  feed a hyperlink/formula are the one exception; say so if you skip them.
+- When the text comes from formulas, compute the heights from the
+  recalculated values (on the throwaway recalc copy), then write the
+  heights into the delivered file. Re-check visually: no clipped second
+  lines anywhere in the preview.
 
 ## Pre-delivery audit (mandatory for Arabic files)
 
